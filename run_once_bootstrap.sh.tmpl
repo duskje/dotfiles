@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OS="$(uname -s)"
+
+case "$OS" in
+    Linux)
+        DISTRO="$(. /etc/os-release && echo "$ID")"
+        ;;
+    Darwin)
+        DISTRO="macos"
+        ;;
+    *)
+        echo "Unsupported OS: $OS"
+        exit 1
+        ;;
+esac
+
+echo "=== Detected OS: $OS ($DISTRO) ==="
+
+install_linux_packages() {
+    echo "=== Enabling COPR repos ==="
+    sudo dnf copr enable atim/lazygit -y
+
+    echo "=== Adding Docker repo ==="
+    if [ ! -f /etc/yum.repos.d/docker-ce.repo ]; then
+        sudo dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo
+    fi
+
+    echo "=== Installing packages ==="
+    sudo dnf install -y \
+        dnf-plugins-core \
+        vim \
+        neovim \
+        git-delta \
+        snapd \
+        pipx \
+        lazygit \
+        yarnpkg \
+        ripgrep \
+        python3-psutil \
+        docker-ce \
+        docker-ce-cli \
+        containerd.io \
+        docker-buildx-plugin \
+        docker-compose-plugin
+
+    echo "=== Starting Docker ==="
+    sudo systemctl start docker
+    sudo systemctl enable docker
+}
+
+install_mac_packages() {
+    echo "=== Installing Homebrew packages ==="
+    brew install \
+        vim \
+        neovim \
+        git-delta \
+        lazygit \
+        yarn \
+        ripgrep \
+        python3
+
+    echo "=== Installing Docker ==="
+    if ! command -v docker &>/dev/null; then
+        brew install --cask docker
+        echo "Docker Desktop installed. Please launch it from Applications to complete setup."
+    fi
+}
+
+install_gui_apps_linux() {
+    echo "=== Installing Flatpak apps ==="
+    flatpak install -y \
+        io.dbeaver.DBeaverCommunity \
+        com.bitwarden.desktop \
+        md.obsidian.Obsidian
+}
+
+install_gui_apps_mac() {
+    echo "=== Installing Homebrew casks ==="
+    brew install --cask \
+        dbeaver-community \
+        bitwarden \
+        obsidian
+}
+
+install_poetry() {
+    echo "=== Installing Poetry ==="
+    if ! command -v poetry &>/dev/null; then
+        if [ "$DISTRO" = "macos" ]; then
+            brew install poetry
+        else
+            pipx install poetry
+        fi
+    fi
+}
+
+set_system_prefs_linux() {
+    echo "=== Setting GNOME preferences ==="
+    dconf write /org/gnome/desktop/interface/show-battery-percentage true
+
+    echo "=== Loading GNOME keybindings ==="
+    dconf load / < "{{ .chezmoi.sourceDir }}/gnome_keybindings.conf"
+}
+
+set_system_prefs_mac() {
+    echo "=== Setting macOS preferences ==="
+    defaults write NSGlobalDomain AppleShowAllExtensions -bool true
+    defaults write com.apple.dock autohide -bool true
+    killall Dock
+}
+
+install_fonts_linux() {
+    echo "=== Setting up fonts (Linux) ==="
+    mkdir -p ~/.fonts
+    if ! ls ~/.fonts/MartianMono* &>/dev/null; then
+        echo "Downloading MartianMono font..."
+        curl -L https://github.com/ryanoasis/nerd-fonts/releases/download/v3.2.1/MartianMono.zip -o /tmp/MartianMono.zip
+        unzip -o /tmp/MartianMono.zip -d ~/.fonts/
+        rm /tmp/MartianMono.zip
+        fc-cache -fv ~/.fonts
+    fi
+}
+
+install_fonts_mac() {
+    echo "=== Setting up fonts (macOS) ==="
+    mkdir -p ~/Library/Fonts
+    if ! ls ~/Library/Fonts/MartianMono* &>/dev/null; then
+        echo "Downloading MartianMono font..."
+        curl -L https://github.com/ryanoasis/nerd-fonts/releases/download/v3.2.1/MartianMono.zip -o /tmp/MartianMono.zip
+        unzip -o /tmp/MartianMono.zip -d ~/Library/Fonts/
+        rm /tmp/MartianMono.zip
+    fi
+}
+
+install_rust() {
+    echo "=== Installing Rust ==="
+    if ! command -v rustc &>/dev/null; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+        source "$HOME/.cargo/env"
+    fi
+}
+
+case "$DISTRO" in
+    fedora)
+        install_linux_packages
+        install_poetry
+        install_gui_apps_linux
+        set_system_prefs_linux
+        install_fonts_linux
+        install_rust
+        ;;
+    macos)
+        if ! command -v brew &>/dev/null; then
+            echo "Homebrew not found. Installing..."
+            /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+        fi
+        install_mac_packages
+        install_poetry
+        install_gui_apps_mac
+        set_system_prefs_mac
+        install_fonts_mac
+        install_rust
+        ;;
+    *)
+        echo "Unsupported distro: $DISTRO"
+        exit 1
+        ;;
+esac
+
+echo "=== Bootstrap complete ==="

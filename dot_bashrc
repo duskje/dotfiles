@@ -1,0 +1,73 @@
+# .bashrc
+
+# Source global definitions
+if [ -f /etc/bashrc ]; then
+    . /etc/bashrc
+fi
+
+# User specific environment
+if ! [[ "$PATH" =~ "$HOME/.local/bin:$HOME/bin:" ]]; then
+    PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+fi
+export PATH
+
+# Uncomment the following line if you don't like systemctl's auto-paging feature:
+# export SYSTEMD_PAGER=
+
+# User specific aliases and functions
+if [ -d ~/.bashrc.d ]; then
+    for rc in ~/.bashrc.d/*; do
+        if [ -f "$rc" ]; then
+            . "$rc"
+        fi
+    done
+fi
+unset rc
+. "$HOME/.cargo/env"
+
+alias loginbw='export BW_SESSION=$(bw unlock --raw)'
+alias logindo='source $HOME/login_do.sh'
+
+alias ev='nvim -c "cd ~/dotfiles/dot_config/nvim"'
+
+export PYENV_ROOT="$HOME/.pyenv"
+[[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"
+
+eval "$(pyenv init - bash)"
+eval "$(pyenv virtualenv-init -)"
+
+# opencode
+export PATH=/home/david/.opencode/bin:$PATH
+
+export GOPATH=$HOME/go
+export PATH=$PATH:$GOPATH/bin
+
+if [ ! -d /run/host ]; then # don't init starship when on a distrobox container
+    eval "$(starship init bash)"
+fi
+
+alias gdl='gallery-dl -D . "$(xclip -sel clipboard)"'
+alias ydl='yt-dlp -P . "$(xclip -sel clipboard)"'
+
+gdl2() {
+    if [ -z "$1" ]; then
+        return 1
+    fi
+
+    gallery-dl -D "$1" "$(xclip -sel clipboard)"
+}
+
+ydl2() {
+    if [ -z "$1" ]; then
+        return 1
+    fi
+
+    yt-dlp -P "$1" "$(xclip -sel clipboard)"
+}
+
+runcmd() {
+    eval "$(xclip -sel clipboard)"
+}
+
+export EDITOR="vim"
+export BWS_ACCESS_TOKEN="$(cat ~/.bws_secret)"

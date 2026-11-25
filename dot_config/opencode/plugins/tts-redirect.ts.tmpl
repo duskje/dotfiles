@@ -1,0 +1,82 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
+import { appendFile } from "node:fs/promises"
+import { dirname } from "node:path"
+import { spawn } from "node:child_process"
+
+// Only speak when Hex redirect mode is on.
+const FLAG = "{{ .chezmoi.homeDir }}/.config/hex/redirect-on"
+const PRONOUNCE_FILE = "{{ .chezmoi.homeDir }}/.config/hex/pronunciation.json"
+
+// Pocket TTS streaming server.
+const TTS_URL = "http://localhost:8000/tts"
+const VOICE = "alba"
+const RUNTIME_DIR = "{{ if eq .chezmoi.os "linux" }}/run/user/{{ .chezmoi.uid }}{{ else }}{{ end }}"
+const LOG = "{{ .chezmoi.homeDir }}/.cache/opencode/tts-redirect.log"
+
+// Reply playback: aplay streams stdin on Linux; macOS uses ffplay (afplay can't stream).
+const STREAM_BIN = "{{ if eq .chezmoi.os "darwin" }}ffplay{{ else }}aplay{{ end }}"
+const STREAM_ARGS = {{ if eq .chezmoi.os "darwin" }}["-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"]{{ else }}["-q"]{{ end }}
+
+try {
+  mkdirSync(dirname(LOG), { recursive: true })
+} catch {}
+
+const log = (s: string) =>
+  appendFile(LOG, new Date().toISOString() + " " + s + "\n").catch(() => {})
+
+function loadPronunciation(): Record<string, string> {
+  try {
+    const data = JSON.parse(readFileSync(PRONOUNCE_FILE, "utf8"))
+    if (data && typeof data === "object") {
+      const out: Record<string, string> = {}
+      for (const [k, v] of Object.entries(data)) out[String(k)] = String(v)
+      return out
+    }
+  } catch (e) {
+    log("pronunciation load error: " + String(e))
+  }
+  return {}
+}
+
+function applyPronunciation(text: string): string {
+  for (const [src, dst] of Object.entries(loadPronunciation())) {
+    if (!src) continue
+    const esc = src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    try {
+      text = text.replace(new RegExp(`(?<!\\w)${esc}(?!\\w)`, "gi"), () => dst)
+    } catch {}
+  }
+  return text
+}
+
+function speak(text: string) {
+  const t = applyPronunciation(text.trim()).slice(0, 1500)
+  if (!t) return
+  log(`speak ${t.length} chars`)
+  const env: Record<string, string | undefined> = { ...process.env }
+  if (RUNTIME_DIR) env.XDG_RUNTIME_DIR = RUNTIME_DIR
+  try {
+    const curl = spawn(
+      "curl",
+      ["-s", "-X", "POST", TTS_URL, "--form-string", "text=" + t, "--form-string", "voice_url=" + VOICE],
+      { env },
+    )
+    const player = spawn(STREAM_BIN, STREAM_ARGS, { env })
+    if (curl.stdout && player.stdin) {
+      curl.stdout.pipe(player.stdin)
+    }
+    curl.on("error", (e) => log("curl error: " + String(e)))
+    player.on("error", (e) => log("player error: " + String(e)))
+  } catch (e) {
+    log("speak error: " + String(e))
+  }
+}
+
+export const TtsRedirect = async (_ctx: any) => {
+  return {
+    "experimental.text.complete": async (_input: any, output: any) => {
+      if (!existsSync(FLAG)) return
+      speak(String(output?.text ?? ""))
+    },
+  }
+}

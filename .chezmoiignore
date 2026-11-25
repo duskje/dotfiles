@@ -1,0 +1,14 @@
+gnome_keybindings.conf
+dot_config/nvim/plugin/packer_compiled.lua
+
+# Versioned docs, not deployed
+docs/
+
+# Hex-generated / runtime state under ~/.config/hex (not managed)
+dot_config/hex/hex.d.ts
+dot_config/hex/AGENTS.md
+dot_config/hex/tsconfig.json
+dot_config/hex/opencode-agent-on
+dot_config/hex/redirect-on
+dot_config/hex/redirect-pane.json
+dot_config/hex/agent-session-id

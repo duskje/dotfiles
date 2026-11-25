@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p "$HOME/.cache/opencode" "$HOME/.config/hex/tts"
+
+if command -v hex >/dev/null 2>&1; then
+  if hex settings apply - >/dev/null 2>&1 <<'JSON'
+{"dictation_processing.default_mode":{"applications":[],"browser_hosts":[],"name":"Global","post_processing":{"deadline_seconds":30,"enabled":false,"model":null,"prompt":"Rewrite the transcript into clear, natural text while preserving the speaker's intended meaning.","variant":null},"replacements":[],"transformations":["opencode-agent"]}}
+JSON
+  then
+    echo "Hex: selected the opencode-agent transform in the Global mode."
+  else
+    echo "Hex: could not apply settings (skipping; is Hex installed/running?)."
+  fi
+else
+  echo "Hex: not found; skipping settings."
+fi
+
+echo "Reminder: open Hex -> Output pane -> Allow the config (exec permission), then reload OpenCode so the plugin loads."
