@@ -1,0 +1,13 @@
+services:
+  pocket-tts:
+    build: .
+    image: pocket-tts:local
+    container_name: pocket-tts
+    ports:
+      - "127.0.0.1:8000:8000"   # localhost only, matches agent_runner / tts-redirect
+    volumes:
+      - hf-cache:/cache/huggingface   # model weights survive rebuilds
+    restart: unless-stopped
+
+volumes:
+  hf-cache:
