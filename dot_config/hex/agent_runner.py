@@ -38,7 +38,7 @@ RUNTIME_DIR = "" if IS_DARWIN else "/run/user/" + str(os.getuid())
 
 # Status cues: espeak-ng on Linux, `say` on macOS.
 SAY_BIN = "say" if IS_DARWIN else "espeak-ng"
-SAY_ARGS = ["-r", "130"] if IS_DARWIN else ["-v", "en-us+whisper", "-s", "130"]
+SAY_ARGS = ["-v", "Whisper", "-r", "130"] if IS_DARWIN else ["-v", "en-us+whisper", "-s", "130"]
 
 # Reply: pocket-tts stream (aplay Linux / ffplay macOS); fallback file via paplay/afplay.
 CUE_PLAYER = "afplay" if IS_DARWIN else "paplay"

@@ -105,7 +105,7 @@ export default defineHexConfig({
 
         // Status cues: espeak-ng on Linux, `say` on macOS.
         const sayBin = C.darwin ? "say" : "espeak-ng"
-        const sayArgs = C.darwin ? ["-r", "130"] : ["-v", "en-us+whisper", "-s", "130"]
+        const sayArgs = C.darwin ? ["-v", "Whisper", "-r", "130"] : ["-v", "en-us+whisper", "-s", "130"]
         const playEnv = C.darwin ? {} : { XDG_RUNTIME_DIR: C.runtimeDir }
 
         const say = async (msg: string): Promise<void> => {

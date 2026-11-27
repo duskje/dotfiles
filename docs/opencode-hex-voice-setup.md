@@ -52,7 +52,7 @@ These are **plain files (no path templating)**; every script resolves paths at r
 `$HOME` (and `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` when set), `~/.config/hex` and
 `~/.cache/opencode`, `/run/user/<uid>` on Linux, and the OS. `hex.config.ts` runs in Hex's
 sandbox (no env/process), so it resolves HOME/uid/OS once via a cached `sh -c`. Status cues
-are spoken live with `espeak-ng -v en-us+whisper -s 130` (Linux) / `say` (macOS); replies
+are spoken live with `espeak-ng -v en-us+whisper -s 130` (Linux) / `say -v Whisper -r 130` (macOS); replies
 stream through `aplay` (Linux) or `ffplay` (macOS). The
 `run_onchange_after_hex-opencode-setup.sh.tmpl` script creates `~/.cache/opencode`, sets the
 Global mode transform via `hex settings apply`, and prints the approval reminder. It installs
@@ -186,7 +186,7 @@ Only the spoken text is affected; `~/hex-agent-output.txt` keeps the original wo
    `Restart=on-failure`. Starts on graphical login (no lingering); a generate+play
    fallback exists if it's down. Manage with `systemctl --user {status,restart} pocket-tts`.
 7. **Audio tools differ by OS + deps.** Status cues are live
-   `espeak-ng -v en-us+whisper -s 130` (Linux) / `say` (macOS) — so Linux now needs
+   `espeak-ng -v en-us+whisper -s 130` (Linux) / `say -v Whisper -r 130` (macOS) — so Linux now needs
    `espeak-ng` installed. Replies stream via `aplay` (Linux) / `ffplay` (macOS; fallback
    `paplay`/`afplay`). Audio goes to the default sink (currently *Headphones*) — wrong
    sink = silence.
