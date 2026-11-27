@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p "$HOME/.cache/opencode" "$HOME/.config/hex/tts"
+mkdir -p "$HOME/.cache/opencode"
 
 if command -v hex >/dev/null 2>&1; then
   if hex settings apply - >/dev/null 2>&1 <<'JSON'

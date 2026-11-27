@@ -1,20 +1,25 @@
 import fcntl
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
 import time
 
-OPENCODE = "{{ .chezmoi.homeDir }}/.opencode/bin/opencode"
-POCKET_TTS = "{{ .chezmoi.homeDir }}/.local/bin/pocket-tts"
-PRONOUNCE_FILE = "{{ .chezmoi.homeDir }}/.config/hex/pronunciation.json"
-OUTPUT = "{{ .chezmoi.homeDir }}/hex-agent-output.txt"
-CACHE = "{{ .chezmoi.homeDir }}/.cache/opencode"
-RESPONSE_WAV = CACHE + "/agent-response.wav"
-SESSION_FILE = "{{ .chezmoi.homeDir }}/.config/hex/agent-session-id"
-LOCK_FILE = CACHE + "/agent-runner.lock"
-LOG = CACHE + "/agent-runner.log"
+# Resolve paths at runtime (no hardcoded home)/XDG dirs.
+HOME = os.path.expanduser("~")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "hex")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "opencode")
+
+OPENCODE = os.path.join(HOME, ".opencode", "bin", "opencode")
+POCKET_TTS = os.path.join(HOME, ".local", "bin", "pocket-tts")
+PRONOUNCE_FILE = os.path.join(CONFIG, "pronunciation.json")
+OUTPUT = os.path.join(HOME, "hex-agent-output.txt")
+RESPONSE_WAV = os.path.join(CACHE, "agent-response.wav")
+SESSION_FILE = os.path.join(CONFIG, "agent-session-id")
+LOCK_FILE = os.path.join(CACHE, "agent-runner.lock")
+LOG = os.path.join(CACHE, "agent-runner.log")
 
 # Reliable model (what the TUI uses). Was "opencode/flint-40b-free", which stalled.
 MODEL = "opencode/deepseek-v4-pro"
@@ -22,22 +27,26 @@ MODEL = "opencode/deepseek-v4-pro"
 # Bound on how long the agent may run before we give up and say so.
 TIMEOUT_SECONDS = 75
 
-# Cues so the person always hears that something happened.
-WORKING_CUE = "{{ .chezmoi.homeDir }}/.config/hex/tts/working.wav"
-BUSY_CUE = "{{ .chezmoi.homeDir }}/.config/hex/tts/busy.wav"
-
 # Pocket TTS streaming server.
 TTS_URL = "http://localhost:8000/tts"
 TTS_HEALTH = "http://localhost:8000/health"
 VOICE = "alba"
 
-# Linux sets XDG_RUNTIME_DIR for audio; macOS needs nothing.
-RUNTIME_DIR = "{{ if eq .chezmoi.os "linux" }}/run/user/{{ .chezmoi.uid }}{{ else }}{{ end }}"
-HOME_DIR = "{{ .chezmoi.homeDir }}"
+IS_DARWIN = platform.system() == "Darwin"
+# Linux needs XDG_RUNTIME_DIR for the audio players; macOS needs nothing.
+RUNTIME_DIR = "" if IS_DARWIN else "/run/user/" + str(os.getuid())
 
-# File-cue player and stdin-streaming player differ per OS.
-CUE_PLAYER = "{{ if eq .chezmoi.os "darwin" }}afplay{{ else }}paplay{{ end }}"
-STREAM_PLAYER = {{ if eq .chezmoi.os "darwin" }}["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"]{{ else }}["aplay", "-q"]{{ end }}
+# Status cues: espeak-ng on Linux, `say` on macOS.
+SAY_BIN = "say" if IS_DARWIN else "espeak-ng"
+SAY_ARGS = ["-r", "130"] if IS_DARWIN else ["-v", "en-us+whisper", "-s", "130"]
+
+# Reply: pocket-tts stream (aplay Linux / ffplay macOS); fallback file via paplay/afplay.
+CUE_PLAYER = "afplay" if IS_DARWIN else "paplay"
+STREAM_PLAYER = (
+    ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"]
+    if IS_DARWIN
+    else ["aplay", "-q"]
+)
 
 
 def log(msg: str) -> None:
@@ -51,7 +60,7 @@ def log(msg: str) -> None:
 
 def base_env() -> dict:
     env = dict(os.environ)
-    env["HOME"] = HOME_DIR
+    env["HOME"] = HOME
     if RUNTIME_DIR:
         env["XDG_RUNTIME_DIR"] = RUNTIME_DIR
     return env
@@ -92,6 +101,13 @@ def play_file(path: str) -> None:
         subprocess.run([CUE_PLAYER, path], timeout=30, env=base_env())
     except Exception as e:
         log("play error: " + str(e))
+
+
+def say(text: str, timeout: int = 15) -> None:
+    try:
+        subprocess.run([SAY_BIN, *SAY_ARGS, text], timeout=timeout, env=base_env())
+    except Exception as e:
+        log("say error: " + str(e))
 
 
 def stream_tts(t: str) -> bool:
@@ -192,7 +208,7 @@ def main() -> None:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         log("busy; a previous request is still running, skipping")
-        play_file(BUSY_CUE)
+        say("busy")
         lock.close()
         return
 
@@ -217,7 +233,7 @@ def run(prompt: str) -> None:
     cmd += [prompt]
 
     log("opencode start (model=" + MODEL + ", session=" + (session_id or "new") + ")")
-    play_file(WORKING_CUE)
+    say("working")
     started = time.time()
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, env=base_env())

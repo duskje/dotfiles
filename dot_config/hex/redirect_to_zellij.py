@@ -4,10 +4,17 @@ import subprocess
 import sys
 import time
 
-ZELLIJ = "{{ .chezmoi.homeDir }}/.cargo/bin/zellij"
-RUNTIME_DIR = "{{ if eq .chezmoi.os "linux" }}/run/user/{{ .chezmoi.uid }}{{ else }}{{ end }}"
-STATE = "{{ .chezmoi.homeDir }}/.config/hex/redirect-pane.json"
-LOG = "{{ .chezmoi.homeDir }}/.cache/opencode/redirect.log"
+# Resolve paths at runtime (no hardcoded home/XDG dirs).
+HOME = os.path.expanduser("~")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "hex")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "opencode")
+
+ZELLIJ = os.path.join(HOME, ".cargo", "bin", "zellij")
+STATE = os.path.join(CONFIG, "redirect-pane.json")
+LOG = os.path.join(CACHE, "redirect.log")
+
+IS_DARWIN = sys.platform == "darwin"
+RUNTIME_DIR = "" if IS_DARWIN else "/run/user/" + str(os.getuid())
 
 # Paste, then press Enter to submit. Set False to only paste (review before sending).
 AUTO_SUBMIT = True

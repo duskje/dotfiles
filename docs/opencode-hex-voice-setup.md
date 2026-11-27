@@ -30,7 +30,7 @@ Voice commands:
   `Jumanji`, `1984`, `Brave New World`, `Neuromancer`, `Blade Runner`, `Fahrenheit 451`,
   `A Clockwork Orange`, `The Handmaid's Tale`.
 - **"shut up" / "stop talking"** (also "be quiet", "silence", "quiet", "hush") — kill all
-  in-progress TTS playback (`pkill -x aplay/paplay/ffplay/afplay` plus the feeding
+  in-progress TTS playback (`pkill -x aplay/paplay/ffplay/afplay/espeak-ng/say` plus the feeding
   `curl` to `localhost:8000/tts`). Works in any mode; pastes nothing.
 - Precedence when more than one is on: **redirect > agent > plain**.
 
@@ -39,19 +39,21 @@ Voice commands:
 Everything here lives in `~/dotfiles` and is deployed by chezmoi. Source layout:
 
 ```
-dot_config/hex/hex.config.ts.tmpl
-dot_config/hex/agent_runner.py.tmpl
-dot_config/hex/redirect_to_zellij.py.tmpl
+dot_config/hex/hex.config.ts
+dot_config/hex/agent_runner.py
+dot_config/hex/redirect_to_zellij.py
 dot_config/hex/pronunciation.json
-dot_config/hex/tts/*.wav                     (committed binaries)
-dot_config/opencode/plugins/tts-redirect.ts.tmpl
+dot_config/opencode/plugins/tts-redirect.ts
 run_onchange_after_hex-opencode-setup.sh.tmpl
 docs/opencode-hex-voice-setup.md             (this file; .chezmoiignore'd, not deployed)
 ```
 
-Templates substitute `{{ .chezmoi.homeDir }}` and `/run/user/{{ .chezmoi.uid }}`, and pick
-the OS audio tool per `{{ .chezmoi.os }}` — Linux: `aplay`/`paplay`; macOS: `ffplay`
-(streaming; no built-in stdin player) / `afplay` (files). The
+These are **plain files (no path templating)**; every script resolves paths at runtime:
+`$HOME` (and `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` when set), `~/.config/hex` and
+`~/.cache/opencode`, `/run/user/<uid>` on Linux, and the OS. `hex.config.ts` runs in Hex's
+sandbox (no env/process), so it resolves HOME/uid/OS once via a cached `sh -c`. Status cues
+are spoken live with `espeak-ng -v en-us+whisper -s 130` (Linux) / `say` (macOS); replies
+stream through `aplay` (Linux) or `ffplay` (macOS). The
 `run_onchange_after_hex-opencode-setup.sh.tmpl` script creates `~/.cache/opencode`, sets the
 Global mode transform via `hex settings apply`, and prints the approval reminder. It installs
 nothing.
@@ -68,7 +70,6 @@ shortcut.
 | `~/.config/hex/agent_runner.py` | Detached runner: runs the agent, writes + speaks |
 | `~/.config/hex/redirect_to_zellij.py` | Redirect helper: list/select panes, paste+submit into a pane |
 | `~/.config/opencode/plugins/tts-redirect.ts` | OpenCode plugin: while redirect is on, speaks assistant replies |
-| `~/.config/hex/tts/*.wav` | Pre-generated cues + toggle audio |
 | `~/.config/hex/opencode-agent-on` | Mode flag: exists = agent mode, absent = plain |
 | `~/.config/hex/redirect-on` | Mode flag: exists = redirect-to-Zellij mode |
 | `~/.config/hex/redirect-pane.json` | Selected redirect target `{id, title}` |
@@ -104,8 +105,8 @@ Ctrl+Alt+Space → Hex dictation → transcribe → transform "opencode-agent"
     flag present?             → setsid -f python3 agent_runner.py "<text>"; return ""  (agent)
 
   agent_runner.py (detached, survives Hex):
-    flock (busy → beep, skip)
-    play working.wav cue
+    flock (busy → say "busy", skip)
+    say "working" cue (espeak-ng / say)
     opencode run --format json --model opencode/deepseek-v4-pro [--session ID] "<text>"  (75s timeout)
     parse JSON text events → reply
     save session id
@@ -152,7 +153,7 @@ Only the spoken text is affected; `~/hex-agent-output.txt` keeps the original wo
 
 1. Ensure `pocket-tts serve` is running on `localhost:8000`.
 2. Ensure the Hex config is **approved** in Hex → Output pane (exec permission).
-3. `Ctrl+Alt+Space`, say a task → *beep* (received) → reply spoken.
+3. `Ctrl+Alt+Space`, say a task → "working" cue (espeak-ng) → reply spoken.
 4. Say "toggle action" → "agent mode on/off" speech.
 5. Plain dictation: toggle to plain, or use `Ctrl+Alt+Shift+Space` (raw).
 
@@ -166,7 +167,7 @@ Only the spoken text is affected; `~/hex-agent-output.txt` keeps the original wo
    (server-side / model reasoning). Mitigated by a 75s timeout + "timed out" speech,
    but the latency is unpredictable. No retry.
 3. **Concurrent dictation is dropped, not queued.** If a run is in progress, a new
-   dictation gets a busy beep and is *discarded*. Queue-per-utterance would be better.
+   dictation gets a "busy" cue and is *discarded*. Queue-per-utterance would be better.
 4. **`opencode serve` dead end.** The intended design was a persistent
    `opencode serve` + fire-and-forget `POST /api/session/{id}/prompt` + a watcher.
    That server, in this build (1.19.4), only exposes **free** models (provider
@@ -174,18 +175,21 @@ Only the spoken text is affected; `~/hex-agent-output.txt` keeps the original wo
    model makes the agent never start. The `opencode-go`/`deepseek-v4-pro` provider that
    the TUI uses is not in the server catalog. So the watcher/server plan was abandoned
    for the `setsid` + CLI runner. Leftover: `opencode-server-password`.
-5. **Paths/UID — partly addressed.** chezmoi substitutes `{{ .chezmoi.homeDir }}` and
-   `/run/user/{{ .chezmoi.uid }}` and picks the OS audio tool; `/tmp/opencode` moved to
-   `~/.cache/opencode`. Still hardcoded to install locations (`~/.opencode/bin/opencode`,
-   `~/.local/bin/pocket-tts`, `~/.cargo/bin/zellij`); verify on macOS or resolve via `which`.
+5. **Paths/UID — resolved at runtime.** Scripts expand `$HOME` (`XDG_CONFIG_HOME`/
+   `XDG_CACHE_HOME` when set), compute `~/.config/hex` + `~/.cache/opencode`, derive
+   `/run/user/<uid>` on Linux, and detect OS at runtime — no hardcoded home. Tool locations
+   remain `$HOME`-relative (`~/.opencode/bin/opencode`, `~/.local/bin/pocket-tts`,
+   `~/.cargo/bin/zellij`); verify the macOS install paths (or resolve via `which`).
 6. **TTS server is a systemd user unit** (not managed by chezmoi — slated for the
    docker-compose migration below). `pocket-tts.service` runs
    `pocket-tts serve --host 127.0.0.1 --port 8000`, `WantedBy=graphical-session.target`,
    `Restart=on-failure`. Starts on graphical login (no lingering); a generate+play
    fallback exists if it's down. Manage with `systemctl --user {status,restart} pocket-tts`.
-7. **Audio players differ by OS.** Linux: `aplay` (stream) / `paplay` (cues); macOS:
-   `ffplay` (stream — no built-in stdin player) / `afplay` (cues). Also, audio goes to the
-   default sink (currently *Headphones*) — wrong sink = silence.
+7. **Audio tools differ by OS + deps.** Status cues are live
+   `espeak-ng -v en-us+whisper -s 130` (Linux) / `say` (macOS) — so Linux now needs
+   `espeak-ng` installed. Replies stream via `aplay` (Linux) / `ffplay` (macOS; fallback
+   `paplay`/`afplay`). Audio goes to the default sink (currently *Headphones*) — wrong
+   sink = silence.
 8. **"failed: text replacements produced empty output".** Returning `""` to suppress
    paste makes Hex log this (cosmetic). No clean "paste nothing" return value exists.
 9. **Config edit re-locks permissions.** Any edit to `hex.config.ts` invalidates Hex's

@@ -1,21 +1,32 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { appendFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { dirname, join } from "node:path"
 import { spawn } from "node:child_process"
+import { homedir } from "node:os"
+
+// Resolve paths at runtime (no hardcoded home/XDG dirs).
+const HOME = homedir()
+const CONFIG = join(process.env.XDG_CONFIG_HOME || join(HOME, ".config"), "hex")
+const CACHE = join(process.env.XDG_CACHE_HOME || join(HOME, ".cache"), "opencode")
 
 // Only speak when Hex redirect mode is on.
-const FLAG = "{{ .chezmoi.homeDir }}/.config/hex/redirect-on"
-const PRONOUNCE_FILE = "{{ .chezmoi.homeDir }}/.config/hex/pronunciation.json"
+const FLAG = join(CONFIG, "redirect-on")
+const PRONOUNCE_FILE = join(CONFIG, "pronunciation.json")
+const LOG = join(CACHE, "tts-redirect.log")
 
 // Pocket TTS streaming server.
 const TTS_URL = "http://localhost:8000/tts"
 const VOICE = "alba"
-const RUNTIME_DIR = "{{ if eq .chezmoi.os "linux" }}/run/user/{{ .chezmoi.uid }}{{ else }}{{ end }}"
-const LOG = "{{ .chezmoi.homeDir }}/.cache/opencode/tts-redirect.log"
+
+const IS_DARWIN = process.platform === "darwin"
+const RUNTIME_DIR =
+  process.env.XDG_RUNTIME_DIR || (IS_DARWIN ? "" : "/run/user/" + (process.getuid?.() ?? ""))
 
 // Reply playback: aplay streams stdin on Linux; macOS uses ffplay (afplay can't stream).
-const STREAM_BIN = "{{ if eq .chezmoi.os "darwin" }}ffplay{{ else }}aplay{{ end }}"
-const STREAM_ARGS = {{ if eq .chezmoi.os "darwin" }}["-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"]{{ else }}["-q"]{{ end }}
+const STREAM_BIN = IS_DARWIN ? "ffplay" : "aplay"
+const STREAM_ARGS = IS_DARWIN
+  ? ["-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"]
+  : ["-q"]
 
 try {
   mkdirSync(dirname(LOG), { recursive: true })

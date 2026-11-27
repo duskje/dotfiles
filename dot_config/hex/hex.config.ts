@@ -4,27 +4,36 @@ import { promisify } from "node:util"
 
 const run = promisify(execFile)
 
-// Mode flags.
-const FLAG = "{{ .chezmoi.homeDir }}/.config/hex/opencode-agent-on" // agent mode
-const REDIRECT_FLAG = "{{ .chezmoi.homeDir }}/.config/hex/redirect-on" // zellij redirect mode
+type Ctx = { config: string; cache: string; runtimeDir: string; darwin: boolean }
+let CTX: Ctx | null = null
 
-// Helpers.
-const RUNNER = "{{ .chezmoi.homeDir }}/.config/hex/agent_runner.py"
-const REDIRECT_HELPER = "{{ .chezmoi.homeDir }}/.config/hex/redirect_to_zellij.py"
-
-// Pre-generated spoken feedback.
-const AUDIO_ON = "{{ .chezmoi.homeDir }}/.config/hex/tts/agent-mode-on.wav"
-const AUDIO_OFF = "{{ .chezmoi.homeDir }}/.config/hex/tts/agent-mode-off.wav"
-const REDIRECT_ON_AUDIO = "{{ .chezmoi.homeDir }}/.config/hex/tts/redirect-on.wav"
-const REDIRECT_OFF_AUDIO = "{{ .chezmoi.homeDir }}/.config/hex/tts/redirect-off.wav"
-const SAFE_AUDIO = "{{ .chezmoi.homeDir }}/.config/hex/tts/safe-word.wav"
-const WORKING_CUE = "{{ .chezmoi.homeDir }}/.config/hex/tts/working.wav"
-const BUSY_CUE = "{{ .chezmoi.homeDir }}/.config/hex/tts/busy.wav"
-const DEBUG_LOG = "{{ .chezmoi.homeDir }}/.cache/opencode/safeword-debug.log"
-
-// Cue playback differs per OS (paplay: Linux, afplay: macOS).
-const CUE_PLAYER = "{{ if eq .chezmoi.os "darwin" }}afplay{{ else }}paplay{{ end }}"
-const PLAY_ENV = {{ if eq .chezmoi.os "linux" }}{ XDG_RUNTIME_DIR: "/run/user/{{ .chezmoi.uid }}" }{{ else }}{}{{ end }}
+// Hex's transform sandbox has no env/process access, so resolve HOME, uid, and
+// OS once via a shell, then cache it.
+async function ctx(): Promise<Ctx> {
+  if (CTX) return CTX
+  let home = ""
+  let uid = ""
+  let osname = ""
+  try {
+    const { stdout } = await run("sh", ["-c", 'printf "%s\\n" "$HOME" "$(id -u)" "$(uname -s)"'], {
+      timeout: 3000,
+    })
+    const lines = stdout.trim().split("\n")
+    home = lines[0] || ""
+    uid = lines[1] || ""
+    osname = lines[2] || ""
+  } catch (error) {
+    console.log(`opencode-agent: env resolve failed: ${String(error)}`)
+  }
+  const darwin = osname === "Darwin"
+  CTX = {
+    config: home + "/.config/hex",
+    cache: home + "/.cache/opencode",
+    runtimeDir: darwin || !uid ? "" : "/run/user/" + uid,
+    darwin,
+  }
+  return CTX
+}
 
 const TOGGLE_PHRASES = new Set([
   "toggle action",
@@ -50,7 +59,6 @@ const REDIRECT_OFF_PHRASES = new Set([
 ])
 
 // Safe words (spoken alone): suppress the send in redirect mode, modes stay on.
-// Compared space-stripped and lowercased, so "Brave New World" -> "bravenewworld".
 const SAFE_WORDS = new Set([
   "jumanji",
   "jumanjis",
@@ -64,7 +72,7 @@ const SAFE_WORDS = new Set([
   "thehandmaidstale",
 ])
 
-// "Shut up" phrases (space-stripped, lowercased) — kill in-progress TTS playback.
+// "Shut up" phrases (space-stripped): kill in-progress TTS playback.
 const STOP_PHRASES = new Set([
   "shutup",
   "stoptalking",
@@ -80,23 +88,6 @@ function normalize(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim()
 }
 
-async function flagExists(flag: string): Promise<boolean> {
-  try {
-    await run("test", ["-f", flag])
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function play(file: string): Promise<void> {
-  try {
-    await run(CUE_PLAYER, [file], { env: PLAY_ENV, timeout: 10000 })
-  } catch (error) {
-    console.log(`opencode-agent: audio failed: ${String(error)}`)
-  }
-}
-
 export default defineHexConfig({
   transformations: {
     "opencode-agent": {
@@ -105,12 +96,40 @@ export default defineHexConfig({
         "Say 'toggle action' for the OpenCode agent, 'redirect on'/'redirect off' to send dictation to a Zellij pane, and 'select <pane>' to pick that pane.",
       timeout: 60000,
       transform: async (text) => {
+        const C = await ctx()
+        const FLAG = C.config + "/opencode-agent-on" // agent mode
+        const REDIRECT_FLAG = C.config + "/redirect-on" // zellij redirect mode
+        const RUNNER = C.config + "/agent_runner.py"
+        const REDIRECT_HELPER = C.config + "/redirect_to_zellij.py"
+        const DEBUG_LOG = C.cache + "/safeword-debug.log"
+
+        // Status cues: espeak-ng on Linux, `say` on macOS.
+        const sayBin = C.darwin ? "say" : "espeak-ng"
+        const sayArgs = C.darwin ? ["-r", "130"] : ["-v", "en-us+whisper", "-s", "130"]
+        const playEnv = C.darwin ? {} : { XDG_RUNTIME_DIR: C.runtimeDir }
+
+        const say = async (msg: string): Promise<void> => {
+          try {
+            await run(sayBin, [...sayArgs, msg], { env: playEnv, timeout: 15000 })
+          } catch (error) {
+            console.log(`opencode-agent: say failed: ${String(error)}`)
+          }
+        }
+        const flagExists = async (flag: string): Promise<boolean> => {
+          try {
+            await run("test", ["-f", flag])
+            return true
+          } catch {
+            return false
+          }
+        }
+
         const phrase = normalize(text)
 
         // "shut up" / "stop talking" — kill any in-progress TTS playback, paste nothing.
         const compactPhrase = phrase.replace(/\s+/g, "")
         if (STOP_PHRASES.has(compactPhrase)) {
-          for (const p of ["aplay", "paplay", "ffplay", "afplay"]) {
+          for (const p of ["aplay", "paplay", "ffplay", "afplay", "espeak-ng", "say"]) {
             await run("pkill", ["-x", p]).catch(() => {})
           }
           await run("pkill", ["-f", "localhost:8000/tts"]).catch(() => {})
@@ -122,10 +141,10 @@ export default defineHexConfig({
         if (sel) {
           try {
             await run("python3", [REDIRECT_HELPER, "select", sel[1]], { timeout: 15000 })
-            await play(WORKING_CUE)
+            await say("selected")
           } catch (error) {
             console.log(`redirect select failed: ${String(error)}`)
-            await play(BUSY_CUE)
+            await say("no match")
           }
           return ""
         }
@@ -133,12 +152,12 @@ export default defineHexConfig({
         // Redirect mode on/off.
         if (REDIRECT_ON_PHRASES.has(phrase)) {
           await run("touch", [REDIRECT_FLAG])
-          await play(REDIRECT_ON_AUDIO)
+          await say("redirect mode on")
           return ""
         }
         if (REDIRECT_OFF_PHRASES.has(phrase)) {
           await run("rm", ["-f", REDIRECT_FLAG])
-          await play(REDIRECT_OFF_AUDIO)
+          await say("redirect mode off")
           return ""
         }
 
@@ -153,13 +172,13 @@ export default defineHexConfig({
               break
             }
           }
-          await run("mkdir", ["-p", "{{ .chezmoi.homeDir }}/.cache/opencode"], { timeout: 2000 }).catch(() => {})
+          await run("mkdir", ["-p", C.cache], { timeout: 2000 }).catch(() => {})
           await run("tee", ["-a", DEBUG_LOG], {
             input: `${compact}\tsafe=${safe}\n`,
             timeout: 2000,
           }).catch(() => {})
           if (safe) {
-            await play(SAFE_AUDIO)
+            await say("not sent")
             return ""
           }
           try {
@@ -174,10 +193,10 @@ export default defineHexConfig({
         if (TOGGLE_PHRASES.has(phrase)) {
           if (await flagExists(FLAG)) {
             await run("rm", ["-f", FLAG])
-            await play(AUDIO_OFF)
+            await say("agent mode off")
           } else {
             await run("touch", [FLAG])
-            await play(AUDIO_ON)
+            await say("agent mode on")
           }
           return ""
         }
