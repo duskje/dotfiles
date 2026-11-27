@@ -12,3 +12,6 @@ dot_config/hex/opencode-agent-on
 dot_config/hex/redirect-on
 dot_config/hex/redirect-pane.json
 dot_config/hex/agent-session-id
+
+# Docker stack, not deployed
+pocket-tts/

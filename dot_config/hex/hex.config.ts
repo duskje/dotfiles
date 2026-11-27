@@ -144,7 +144,14 @@ export default defineHexConfig({
             await say("selected")
           } catch (error) {
             console.log(`redirect select failed: ${String(error)}`)
-            await say("no match")
+            const code = (error as { code?: unknown }).code
+            if (code === 2) {
+              await say(`No pane named '${sel[1]}'.`)
+            } else if (code === 4) {
+              await say("The agents session is not running.")
+            } else {
+              await say("No match.")
+            }
           }
           return ""
         }
