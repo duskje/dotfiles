@@ -89,6 +89,26 @@ async function flagExists(flag: string): Promise<boolean> {
   }
 }
 
+// Speak a one-off sentence via Pocket TTS; falls back to the busy beep.
+const TTS_URL = "http://localhost:8000/tts"
+const SAY_FILE = "{{ .chezmoi.homeDir }}/.cache/opencode/say.wav"
+
+async function say(sentence: string): Promise<void> {
+  try {
+    await run(
+      "curl",
+      ["-sf", "--max-time", "10", "-X", "POST", TTS_URL,
+       "--form-string", `text=${sentence}`, "--form-string", "voice_url=alba",
+       "-o", SAY_FILE],
+      { timeout: 15000 },
+    )
+    await play(SAY_FILE)
+  } catch (error) {
+    console.log(`opencode-agent: say failed: ${String(error)}`)
+    await play(BUSY_CUE)
+  }
+}
+
 async function play(file: string): Promise<void> {
   try {
     await run(CUE_PLAYER, [file], { env: PLAY_ENV, timeout: 10000 })
@@ -125,7 +145,14 @@ export default defineHexConfig({
             await play(WORKING_CUE)
           } catch (error) {
             console.log(`redirect select failed: ${String(error)}`)
-            await play(BUSY_CUE)
+            const code = (error as { code?: unknown }).code
+            if (code === 2) {
+              await say(`No pane named '${sel[1]}'.`)
+            } else if (code === 4) {
+              await say("The agents session is not running.")
+            } else {
+              await play(BUSY_CUE)
+            }
           }
           return ""
         }
